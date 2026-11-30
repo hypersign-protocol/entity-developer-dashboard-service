@@ -81,6 +81,9 @@ export namespace SERVICES {
       WRITE_USER_CONSENT = 'WRITE_USER_CONSENT',
       READ_SESSION = 'READ_SESSION',
       WRITE_SESSION = 'WRITE_SESSION',
+      // Admin-only: record a manual decision on a session. Kept separate from
+      // WRITE_SESSION so end-user (verifier/app-auth) tokens can't decide their own session.
+      WRITE_SESSION_DECISION = 'WRITE_SESSION_DECISION',
       WRITE_PASSIVE_LIVELINESS = 'WRITE_PASSIVE_LIVELINESS',
       WRITE_DOC_OCR = 'WRITE_DOC_OCR',
       READ_WIDGET_CONFIG = 'READ_WIDGET_CONFIG',
@@ -132,6 +135,8 @@ export namespace SERVICES {
       WRITE_SERVICE = 'WRITE_SERVICE',
       UPDATE_SERVICE = 'UPDATE_SERVICE',
       DELETE_SERVICE = 'DELETE_SERVICE',
+      READ_BILLING = 'READ_BILLING',
+      WRITE_BILLING = 'WRITE_BILLING',
     }
   }
   // eslint-disable-next-line

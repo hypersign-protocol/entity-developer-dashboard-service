@@ -19,11 +19,42 @@ import * as cookieParser from 'cookie-parser';
 import { WebpageConfigModule } from './webpage-config/webpage-config.module';
 import { CustomerOnboardingModule } from './customer-onboarding/customer-onboarding.module';
 import { CreditModule } from './credits/credits.module';
+import { validateEnv } from './utils/env-validator';
+import { BILLING_WEBHOOK_PATH } from './billing/billing-webhook.controller';
 
 async function bootstrap() {
+  // .env is already loaded by ConfigModule.forRoot() when AppModule is imported
+  validateEnv();
+
   const app = await NestFactory.create(AppModule);
 
-  app.use(json({ limit: '10mb' }));
+  // Behind a load balancer req.ip is the proxy's address unless Express is
+  // told how many proxy hops to trust. Default 2 = GKE container-native
+  // Google LB, whose X-Forwarded-For is "<client>, <lb-ip>". Recompute if a
+  // CDN is put in front (3) or the ingress changes. TRUST_PROXY=false disables.
+  const trustProxy = (process.env.TRUST_PROXY || '2').trim();
+  app
+    .getHttpAdapter()
+    .getInstance()
+    .set(
+      'trust proxy',
+      trustProxy === 'false'
+        ? false
+        : /^\d+$/.test(trustProxy)
+        ? Number(trustProxy)
+        : trustProxy, // e.g. a subnet list: "loopback, 10.0.0.0/8"
+    );
+
+  app.use(
+    json({
+      limit: '10mb',
+      // Payment webhooks are signed over the exact bytes sent: keep them.
+      verify: (req: any, _res, buf: Buffer) => {
+        if (req.originalUrl?.startsWith(BILLING_WEBHOOK_PATH))
+          req.rawBody = buf;
+      },
+    }),
+  );
   app.use(urlencoded({ extended: true, limit: '10mb' }));
   app.use(express.static(path.join(__dirname, '../public')));
   app.use(cookieParser());

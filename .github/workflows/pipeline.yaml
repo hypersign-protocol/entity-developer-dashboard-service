@@ -8,26 +8,29 @@ on:
 
 jobs:
   Build-Pipeline:
-    runs-on: ubuntu-latest
+    # Keep the runner stable while GitHub migrates ubuntu-latest to 26.04.
+    runs-on: ubuntu-24.04
     environment: production
     steps:
     - name: code checkout
-      uses: actions/checkout@v3
+      uses: actions/checkout@v4
     - name: Set Latest Tag
       run: echo "LATEST_RELEASE_TAG=$(git describe --tags --abbrev=0)" >> $GITHUB_ENV
 
     - id: "auth"
-      uses: "google-github-actions/auth@v1"
+      uses: "google-github-actions/auth@v3.0.0"
       with:
         credentials_json: "${{ secrets.GOOGLE_APPLICATION_CREDENTIALS }}"
+        project_id: ${{ secrets.GOOGLE_PROJECT_ID }}
 
     - name: install gcloud cli tools
-      uses: google-github-actions/setup-gcloud@v1
+      uses: google-github-actions/setup-gcloud@v3.0.1
       with:
-        project_id: ${{secrets.GOOGLE_PROJECT_ID}}
-        service_account_key: ${{secrets.GOOGLE_APPLICATION_CREDENTIALS}}
-        install_components: "gke-gcloud-auth-plugin"
-        export_default_credentials: true
+        # 590.0.1 rebuilt the bundled Python runtime and is the first version
+        # present when this credential regression appeared. Pin the last known
+        # working SDK until the upstream regression is resolved.
+        version: "588.0.0"
+        project_id: ${{ secrets.GOOGLE_PROJECT_ID }}
     - name: "Use gcloud CLI"
       run: "gcloud info"
 
@@ -44,28 +47,32 @@ jobs:
 
   Deploy-Pipeline:
     needs: [ Build-Pipeline ]
-    runs-on: ubuntu-latest
+    # Keep the runner stable while GitHub migrates ubuntu-latest to 26.04.
+    runs-on: ubuntu-24.04
     environment: production
     steps:
     - name: code checkout
-      uses: actions/checkout@v3
+      uses: actions/checkout@v4
 
     - name: Set Latest Tag
       run: echo "LATEST_RELEASE_TAG=$(git describe --tags --abbrev=0)" >> $GITHUB_ENV
 
     - id: "auth"
-      uses: "google-github-actions/auth@v1"
+      uses: "google-github-actions/auth@v3.0.0"
       with:
         credentials_json: "${{ secrets.GOOGLE_APPLICATION_CREDENTIALS }}"
-    - name: install gcloud cli tools
-      uses: google-github-actions/setup-gcloud@v1
-      with:
-        project_id: ${{secrets.GOOGLE_PROJECT_ID}}
-        service_account_key: ${{secrets.GOOGLE_APPLICATION_CREDENTIALS}}
-        install_components: "gke-gcloud-auth-plugin"
-        export_default_credentials: true
+        project_id: ${{ secrets.GOOGLE_PROJECT_ID }}
+    # This action writes a short-lived access token into kubeconfig by default.
+    # It deliberately avoids gke-gcloud-auth-plugin and its crashing
+    # `gcloud config config-helper` credential path.
     - name: "Configure kubectl"
-      run: gcloud container clusters get-credentials hypermine-gke-manual --region=asia-south1
+      uses: google-github-actions/get-gke-credentials@v3.0.0
+      with:
+        cluster_name: hypermine-gke-manual
+        location: asia-south1
+        project_id: ${{ secrets.GOOGLE_PROJECT_ID }}
+        namespace: hypermine-development
+        use_auth_provider: false
     - name: Replace tags
       run: find .deploy/deployment.yaml -type f -exec sed  -i -e "s#__LATEST_RELEASE_TAG__#${{ env.LATEST_RELEASE_TAG }}#" {} \;
 
@@ -124,6 +131,8 @@ jobs:
     - name: "Replace Secrets"
       run: find .deploy/deployment.yaml -type f -exec sed  -i -e "s#__REDIS_HOST__#${{ secrets.REDIS_HOST }}#" {} \;
     - name: "Replace Secrets"
+      run: find .deploy/deployment.yaml -type f -exec sed  -i -e "s#__REDIS_PORT__#${{ secrets.REDIS_PORT }}#" {} \;
+    - name: "Replace Secrets"
       run: find .deploy/deployment.yaml -type f -exec sed  -i -e "s#__RABBIT_MQ_URI__#${{ secrets.RABBIT_MQ_URI }}#" {} \;
     - name: "Replace Secrets"
       run: find .deploy/deployment.yaml -type f -exec sed  -i -e "s#__KYC_VERIFIER_APP_BASE_URL__#${{ secrets.KYC_VERIFIER_APP_BASE_URL }}#" {} \;
@@ -167,5 +176,47 @@ jobs:
       run: find .deploy/deployment.yaml -type f -exec sed  -i -e "s#__CREDIT_USAGE_THRESHOLDS__#${{ secrets.CREDIT_USAGE_THRESHOLDS }}#" {} \;
     - name: "Replace secrets"
       run: find .deploy/deployment.yaml -type f -exec sed  -i -e "s#__CREDIT_EXPIRY_THRESHOLDS__#${{ secrets.CREDIT_EXPIRY_THRESHOLDS }}#" {} \;
+    - name: "Replace Secrets"
+      run: find .deploy/deployment.yaml -type f -exec sed  -i ''s/__CUSTOMER_ONBOARDING_WEBHOOK_SECRET__/${{ secrets.CUSTOMER_ONBOARDING_WEBHOOK_SECRET }}/g'' {} \;
+    - name: "Replace secrets"
+      run: find .deploy/deployment.yaml -type f -exec sed  -i -e "s#__SUPPORTED_FILE_TYPES__#${{ secrets.SUPPORTED_FILE_TYPES }}#" {} \;
+    - name: "Replace secrets"
+      run: find .deploy/deployment.yaml -type f -exec sed  -i -e "s#__FILE_MAX_SIZE__#${{ secrets.FILE_MAX_SIZE }}#" {} \;
+    - name: "Replace secrets"
+      run: find .deploy/deployment.yaml -type f -exec sed  -i -e "s#__KYB_APP_ID__#${{ secrets.KYB_APP_ID }}#" {} \;      
+    - name: "Replace secrets"
+      run: find .deploy/deployment.yaml -type f -exec sed -i -e "s|__BILLING_SUPPLIER_LEGAL_NAME__|${{ secrets.BILLING_SUPPLIER_LEGAL_NAME }}|g" {} \;
+    - name: "Replace secrets"
+      run: find .deploy/deployment.yaml -type f -exec sed -i -e "s|__BILLING_SUPPLIER_EMAIL__|${{ secrets.BILLING_SUPPLIER_EMAIL }}|g" {} \;
+    - name: "Replace secrets"
+      run: find .deploy/deployment.yaml -type f -exec sed -i -e "s|__BILLING_SUPPLIER_STREET__|${{ secrets.BILLING_SUPPLIER_STREET }}|g" {} \;
+    - name: "Replace secrets"
+      run: find .deploy/deployment.yaml -type f -exec sed -i -e "s|__BILLING_SUPPLIER_CITY__|${{ secrets.BILLING_SUPPLIER_CITY }}|g" {} \;
+    - name: "Replace secrets"
+      run: find .deploy/deployment.yaml -type f -exec sed -i -e "s|__BILLING_SUPPLIER_PROVINCE__|${{ secrets.BILLING_SUPPLIER_PROVINCE }}|g" {} \;
+    - name: "Replace secrets"
+      run: find .deploy/deployment.yaml -type f -exec sed -i -e "s|__BILLING_SUPPLIER_POSTAL_CODE__|${{ secrets.BILLING_SUPPLIER_POSTAL_CODE }}|g" {} \;
+    - name: "Replace secrets"
+      run: find .deploy/deployment.yaml -type f -exec sed -i -e "s|__BILLING_SUPPLIER_COUNTRY__|${{ secrets.BILLING_SUPPLIER_COUNTRY }}|g" {} \;
+    - name: "Replace secrets"
+      run: find .deploy/deployment.yaml -type f -exec sed -i -e "s|__BILLING_SUPPLIER_GSTIN__|${{ secrets.BILLING_SUPPLIER_GSTIN }}|g" {} \;
+    - name: "Replace secrets"
+      run: find .deploy/deployment.yaml -type f -exec sed -i -e "s|__BILLING_SUPPLIER_STATE_CODE__|${{ secrets.BILLING_SUPPLIER_STATE_CODE }}|g" {} \;
+    - name: "Replace secrets"
+      run: find .deploy/deployment.yaml -type f -exec sed -i -e "s|__BILLING_SUPPLIER_CIN__|${{ secrets.BILLING_SUPPLIER_CIN }}|g" {} \;
+    - name: "Replace secrets"
+      run: find .deploy/deployment.yaml -type f -exec sed -i -e "s|__BILLING_ENABLED_REGIONS__|${{ secrets.BILLING_ENABLED_REGIONS }}|g" {} \;
+    - name: "Replace secrets"
+      run: find .deploy/deployment.yaml -type f -exec sed -i -e "s|__BILLING_SAC_CODE__|${{ secrets.BILLING_SAC_CODE }}|g" {} \;
+    - name: "Replace secrets"
+      run: find .deploy/deployment.yaml -type f -exec sed -i -e "s|__BILLING_INVOICE_PREFIX__|${{ secrets.BILLING_INVOICE_PREFIX }}|g" {} \;
+    - name: "Replace secrets"
+      run: find .deploy/deployment.yaml -type f -exec sed -i -e "s|__BILLING_SUPPLIER_LUT_ARN__|${{ secrets.BILLING_SUPPLIER_LUT_ARN }}|g" {} \;
+    - name: "Replace secrets"
+      run: find .deploy/deployment.yaml -type f -exec sed -i -e "s|__RAZORPAY_WEBHOOK_SECRET__|${{ secrets.RAZORPAY_WEBHOOK_SECRET }}|g" {} \;
+    - name: "Replace secrets"
+      run: find .deploy/deployment.yaml -type f -exec sed -i -e "s|__RAZORPAY_KEY_ID__|${{ secrets.RAZORPAY_KEY_ID }}|g" {} \;
+    - name: "Replace secrets"
+      run: find .deploy/deployment.yaml -type f -exec sed -i -e "s|__RAZORPAY_KEY_SECRET__|${{ secrets.RAZORPAY_KEY_SECRET }}|g" {} \;
     - name: "Deploy to GKE"
       run: kubectl apply -f .deploy/deployment.yaml

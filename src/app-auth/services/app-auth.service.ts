@@ -5,6 +5,7 @@ import {
   Logger,
   InternalServerErrorException,
   BadRequestException,
+  ForbiddenException,
 } from '@nestjs/common';
 import { SigningStargateClient } from '@cosmjs/stargate';
 import { CreateAppDto, DeleteAppResponse } from '../dtos/create-app.dto';
@@ -28,9 +29,11 @@ import { UserRepository } from 'src/user/repository/user.repository';
 import { EdvClientKeysManager } from 'src/edv/services/edv.singleton';
 import { UserRole } from 'src/user/schema/user.schema';
 import { WebPageConfigRepository } from 'src/webpage-config/repositories/webpage-config.repository';
+import { revokeVerifierSessions } from 'src/webpage-config/utils/verifier-session.util';
 import { InjectModel } from '@nestjs/mongoose';
 import { CustomerOnboarding } from 'src/customer-onboarding/schemas/customer-onboarding.schema';
-import { Model } from 'mongoose';
+import { KybVerificationEnum } from 'src/customer-onboarding/constants/identifier-types';
+import { Model, Types } from 'mongoose';
 import {
   DNS_RESOLVER_URL,
   evaluateAccessPolicy,
@@ -87,6 +90,21 @@ export class AppAuthService {
     const service = this.supportedServices.fetchServiceById(serviceIds[0]);
     if (!service) {
       throw new Error('Invalid service ID: ' + serviceIds[0]);
+    }
+
+    // Every app belongs to an organisation (the owner's onboarding record).
+    // Checked before any wallet, vault or key is created.
+    const organisation = await this.onboardModel
+      .findOne({ userId }, { _id: 1 })
+      .lean();
+    if (!organisation) {
+      Logger.warn(
+        `createAnApp() method: refused, user ${userId} has no organisation`,
+        'AppAuthService',
+      );
+      throw new ForbiddenException([
+        'Complete onboarding before creating an app.',
+      ]);
     }
 
     if (!this.authzWalletInstance) {
@@ -172,6 +190,8 @@ export class AppAuthService {
       services: [service],
       authzTxnHash: '',
       userId,
+      // Set after the spread so a client can never choose it.
+      orgId: organisation._id.toString(),
       appId: appId, // generate app id
       apiKeySecret: apiSecret, // TODO: generate app secret and should be handled like password by hashing and all...
       edvId, // generate edvId  by called hypersign edv service
@@ -368,18 +388,20 @@ export class AppAuthService {
       {
         $match: {
           hasDomainVerified: true,
+          // Only apps that passed DNS-01 have a linkage credential.
+          domainLinkageCredentialString: { $exists: true },
           env: APP_ENVIRONMENT.prod,
           'services.id': SERVICE_TYPES.CAVACH_API,
         },
       },
       {
         $project: {
+          _id: 0,
           domain: 1,
           logoUrl: 1,
           domainLinkageCredentialString: 1,
           issuerDid: 1,
           appName: 1,
-          appId: 1,
           description: 1,
           env: 1,
         },
@@ -520,7 +542,7 @@ export class AppAuthService {
   ): Promise<createAppResponse> {
     Logger.log('updateAnApp() method: starts....', 'AppAuthService');
 
-    const { env, hasDomainVerified, domain, logoUrl, issuerDid } = updataAppDto;
+    const { env, logoUrl } = updataAppDto;
     const { userId } = userDetail;
     if (!oldApp) {
       throw new BadRequestException([
@@ -532,40 +554,69 @@ export class AppAuthService {
       typeof updataAppDto.env !== 'undefined' &&
       updataAppDto.env !== oldApp.env;
     Logger.debug(`isEnvChanged: ${isEnvChanged}`);
-    // check if hasDomainVerified is verifed by DNS-01
-    // only if credential was not issued
-    // this should not happen everytime we update a record, only once.
-    // so better to issue verifiable credential
-    if (
-      env === 'prod' &&
-      hasDomainVerified &&
-      domain &&
-      domain != '' &&
-      issuerDid &&
-      issuerDid != '' &&
-      !oldApp.domainLinkageCredentialString
-    ) {
-      const txtRecord = 'hypersign-domain-verification.did=' + issuerDid;
-      const fetchedTxtRecord = await this.verifyDNS01Validation(
-        domain,
-        txtRecord,
-      );
-      if (fetchedTxtRecord.verified) {
-        // issue credential
-        Logger.debug('Issueing credential .... ');
-        updataAppDto['domainLinkageCredentialString'] = JSON.stringify(
-          this.getDomainLinkageCredential(issuerDid, issuerDid, domain),
-        );
-      }
-    }
 
-    // we do not allow to update the domain once domain is verified
-    if (hasDomainVerified && oldApp.domainLinkageCredentialString) {
+    // hasDomainVerified is server-owned. The client's value is only a request
+    // to run DNS-01 verification; it is never written as-is. The domain
+    // linkage credential (which the client cannot set) is the proof.
+    const verificationRequested = updataAppDto.hasDomainVerified === true;
+    delete updataAppDto.hasDomainVerified;
+    const alreadyVerified = !!oldApp.domainLinkageCredentialString;
+
+    if (alreadyVerified) {
+      // The domain cannot change once it has been verified.
       updataAppDto.domain = oldApp.domain;
+      updataAppDto.hasDomainVerified = true;
+    } else if (verificationRequested) {
+      const domainToVerify = updataAppDto.domain ?? oldApp.domain;
+      const issuerDidToVerify = updataAppDto.issuerDid ?? oldApp.issuerDid;
+      if (!domainToVerify || !issuerDidToVerify) {
+        throw new BadRequestException([
+          'Domain and issuer DID are required to verify the domain',
+        ]);
+      }
+      const txtRecord =
+        'hypersign-domain-verification.did=' + issuerDidToVerify;
+      // Throws BadRequestException when the TXT record does not match.
+      await this.verifyDNS01Validation(domainToVerify, txtRecord);
+      Logger.debug('Issueing credential .... ');
+      updataAppDto['domainLinkageCredentialString'] = JSON.stringify(
+        this.getDomainLinkageCredential(
+          issuerDidToVerify,
+          issuerDidToVerify,
+          domainToVerify,
+        ),
+      );
+      updataAppDto.hasDomainVerified = true;
     }
+    const domain = updataAppDto.domain ?? oldApp.domain;
+    const hasDomainVerified = updataAppDto.hasDomainVerified === true;
 
     // Env restrictions
     if (env === APP_ENVIRONMENT.prod) {
+      const [user, onboarding] = await Promise.all([
+        this.userRepository.findOne({ userId }),
+        this.onboardModel.findOne({ userId }).lean(),
+      ]);
+      const mfaIsEnabled = user?.authenticators?.some(
+        (authenticator) =>
+          String(authenticator.isTwoFactorAuthenticated) === 'true',
+      );
+      if (!mfaIsEnabled) {
+        throw new BadRequestException([
+          'Enable MFA before moving to production',
+        ]);
+      }
+
+      if (
+        ![KybVerificationEnum.Completed, KybVerificationEnum.Approved].includes(
+          onboarding?.companyVerificationStatus as KybVerificationEnum,
+        )
+      ) {
+        throw new BadRequestException([
+          'Customer onboarding verification must be completed or approved before moving to production',
+        ]);
+      }
+
       if (!(domain && hasDomainVerified)) {
         throw new BadRequestException([
           'You must verify your domain before going to production',
@@ -606,8 +657,6 @@ export class AppAuthService {
   async deleteApp(appId: string, user): Promise<DeleteAppResponse> {
     Logger.log('deleteApp() method: starts....', 'AppAuthService');
     const { userId } = user;
-    const role = user?.role || UserRole.ADMIN;
-    let linkedSSIServiceId;
     let appDetail = await this.appRepository.findOne({ appId, userId });
     if (!appDetail) {
       Logger.error('deleteApp() method: Error: no app found', 'AppAuthService');
@@ -668,16 +717,40 @@ export class AppAuthService {
       throw new BadRequestException(['The app is invalid.']);
     }
     const appDbConnectionSuffix = `service:${appDetail.services[0].dBSuffix}:${appDetail.subdomain}`;
-    await this.appRepository.findAndDeleteServiceDB(appDbConnectionSuffix);
+    const warnings: string[] = [];
+    const serviceDbDropped = await this.appRepository.findAndDeleteServiceDB(
+      appDbConnectionSuffix,
+    );
+    if (!serviceDbDropped) {
+      warnings.push(
+        `The app's service database ${appDbConnectionSuffix} could not be deleted; it needs manual clean-up.`,
+      );
+    }
+    // The organisation (onboarding record) stays: only unlink this app from it.
+    if (appDetail.services[0].id === SERVICE_TYPES.SSI_API) {
+      await this.onboardModel.updateMany(
+        { ssiServiceId: appId },
+        { $unset: { ssiServiceId: '', ssiSubdomain: '' } },
+      );
+    }
     if (
       appDetail?.services?.length > 0 &&
       appDetail.services[0].id === SERVICE_TYPES.CAVACH_API
     ) {
-      // delete onboarding data
-      await this.onboardModel.deleteOne({ kycServiceId: appId });
-      // delete webpage config data of that service
-      await this.webpageConfigRepo.findOneAndDelete({ appId });
-      linkedSSIServiceId = appDetail.dependentServices[0];
+      await this.onboardModel.updateMany(
+        { kycServiceId: appId },
+        { $unset: { kycServiceId: '', kycSubdomain: '' } },
+      );
+      // delete webpage config data of that service (KYC and KYB pages).
+      // WebPageConfig stores the app id as serviceId; filtering on appId was
+      // stripped by strictQuery and deleted an unrelated config.
+      const pages = await this.webpageConfigRepo.findListOfWebpageConfig({
+        serviceId: appId,
+      });
+      await Promise.all(
+        pages.map((page) => revokeVerifierSessions(page._id.toString())),
+      );
+      await this.webpageConfigRepo.deleteMany({ serviceId: appId });
     }
     appDetail = await this.appRepository.findOneAndDelete({ appId, userId });
     // delete from redis
@@ -712,20 +785,9 @@ export class AppAuthService {
         generateHash(`${appId}_${GRANT_TYPES.access_service_kyb}`),
       ),
     ]);
-    // delete linked ssi service for admin role
-    if (
-      appDetail.services[0].id === SERVICE_TYPES.CAVACH_API &&
-      role === UserRole.ADMIN &&
-      linkedSSIServiceId
-    ) {
-      Logger.log(
-        `Deleting linked SSI service for Cavach app: ${linkedSSIServiceId}`,
-        'AppAuthService',
-      );
-      await this.deleteLinkedService(linkedSSIServiceId, user);
-    }
+    // The linked SSI app is kept: it holds the organisation's DID and keys.
     Logger.debug(`Redis cache cleaned for appId: ${appId}`);
-    return { appId: appDetail.appId };
+    return { appId: appDetail.appId, ...(warnings.length && { warnings }) };
   }
 
   public checkIfDateExpired(expiryDate: Date | null) {
@@ -747,8 +809,12 @@ export class AppAuthService {
     appSecreatKey: string,
     expiresin = 4,
     grantType,
+    businessId?: string,
   ): Promise<{ access_token; expiresIn; tokenType }> {
     Logger.log('generateAccessToken() method: starts....', 'AppAuthService');
+    if (businessId && !Types.ObjectId.isValid(businessId)) {
+      throw new BadRequestException(['Invalid business ID']);
+    }
     const apikeyIndex = appSecreatKey.split('.')[0];
     const appDetail = await this.appRepository.findOne({
       apiKeyPrefix: apikeyIndex,
@@ -802,6 +868,7 @@ export class AppAuthService {
         grantType: grantType || sessionJson.grantType,
         subdomain: sessionJson.subdomain,
         sessionId: redisKey,
+        ...(businessId && { businessId }),
       };
       return this.getAccessToken(jwtPayload, expiresin);
     }
@@ -873,6 +940,7 @@ export class AppAuthService {
       grantType: grant_type,
       subdomain: appDetail.subdomain,
       sessionId: redisKey,
+      ...(businessId && { businessId }),
     };
     await this.storeDataInRedis(grant_type, appDetail, accessList, redisKey);
     return this.getAccessToken(jwtPayload, expiresin);
@@ -900,6 +968,7 @@ export class AppAuthService {
     sessionId,
     accessListHash?: string,
     preserveTtl = false,
+    ttlSeconds: number = EXPIRY_CONFIG.DASHBOARD_ACCESS.redisExpiryTime,
   ) {
     const payload = {
       appId: appDetail.appId,
@@ -936,12 +1005,7 @@ export class AppAuthService {
       await redisClient.set(sessionId, JSON.stringify(payload), 'KEEPTTL');
       return;
     }
-    await redisClient.set(
-      sessionId,
-      JSON.stringify(payload),
-      'EX',
-      EXPIRY_CONFIG.DASHBOARD_ACCESS.redisExpiryTime,
-    );
+    await redisClient.set(sessionId, JSON.stringify(payload), 'EX', ttlSeconds);
   }
 
   async grantPermission(
@@ -1150,6 +1214,7 @@ export class AppAuthService {
       ),
     );
   }
+
   private async updateAppRedis(
     appId: string,
     userId,
@@ -1294,13 +1359,5 @@ export class AppAuthService {
     if (updates.length) {
       await Promise.all(updates);
     }
-  }
-  private async deleteLinkedService(appId: string, user) {
-    Logger.log(
-      `Inside deleteLinkedService() for appId: ${appId}`,
-      'AppAuthService',
-    );
-
-    await this.deleteApp(appId, user);
   }
 }

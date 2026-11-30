@@ -59,7 +59,11 @@ export class CreditNotificationService
   }
 
   async onApplicationBootstrap(): Promise<void> {
-    await this.scanExpiringCredits();
+    try {
+      await this.scanExpiringCredits();
+    } catch (error) {
+      Logger.error('Initial credit expiry scan failed', error);
+    }
     this.scheduleNextExpiryScan();
   }
 
@@ -179,6 +183,13 @@ export class CreditNotificationService
   }
 
   async scanExpiringCredits(): Promise<void> {
+    if (!this.creditExpiryThresholds.length) {
+      Logger.warn(
+        'CREDIT_EXPIRY_THRESHOLDS is not configured; skipping credit expiry scan',
+        'CreditNotificationService',
+      );
+      return;
+    }
     const now = new Date();
     const plans = await this.creditRepository.findCreditDetailList({
       status: CreditStatus.ACTIVE,
@@ -197,7 +208,13 @@ export class CreditNotificationService
         Math.ceil((plan.expiresAt.getTime() - now.getTime()) / DAY_IN_MS),
       );
       const threshold = this.creditExpiryThresholds
-        .filter((value) => remainingDays <= value)
+        // A threshold as long as the plan itself would fire right after
+        // activation (e.g. a 30-day reminder on a one-month plan), so skip it.
+        .filter(
+          (value) =>
+            remainingDays <= value &&
+            (!plan.validityDays || value < plan.validityDays - 1),
+        )
         .pop();
       if (threshold === undefined) continue;
 
@@ -229,6 +246,7 @@ export class CreditNotificationService
               : `⏳ Credits Expiring Soon for Service ${plan.serviceId}`,
           message: getCreditExpiryAlertMail(
             plan.serviceId,
+            plan.serviceType,
             remainingDays,
             plan.apiCredit.total,
             plan.apiCredit.used,

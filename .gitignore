@@ -39,3 +39,12 @@ lerna-debug.log*
 
 
 .api-edv-config/*
+
+# Generated temporarily by google-github-actions/auth.
+gha-creds-*.json
+
+# Generated temporarily by google-github-actions/get-gke-credentials.
+gha-kubeconfig-*
+.env-prod
+# Email template previews written by render-all-templates.spec.ts
+/tmp/

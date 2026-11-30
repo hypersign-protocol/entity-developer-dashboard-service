@@ -25,6 +25,7 @@ import { JwtModule } from '@nestjs/jwt';
 import { TeamModule } from 'src/roles/role.module';
 import { WebpageConfigModule } from 'src/webpage-config/webpage-config.module';
 import { CreditModule } from 'src/credits/credits.module';
+import { BillingModule } from 'src/billing/billing.module';
 
 @Module({
   imports: [
@@ -39,6 +40,7 @@ import { CreditModule } from 'src/credits/credits.module';
     TeamModule,
     WebpageConfigModule,
     CreditModule,
+    BillingModule,
   ],
   controllers: [CustomerOnboardingController],
   providers: [CustomerOnboardingService, CustomerOnboardingRepository],
@@ -46,9 +48,14 @@ import { CreditModule } from 'src/credits/credits.module';
 })
 export class CustomerOnboardingModule implements NestModule {
   configure(consumer: MiddlewareConsumer) {
+    const companyWebhook = {
+      path: 'api/v1/customer-onboarding/webhook',
+      method: RequestMethod.POST,
+    };
     consumer.apply(TrimMiddleware).forRoutes(CustomerOnboardingController);
     consumer
       .apply(JWTAuthorizeMiddleware)
+      .exclude(companyWebhook)
       .forRoutes(CustomerOnboardingController);
     consumer
       .apply(SuperAdminMiddleware)
@@ -56,11 +63,29 @@ export class CustomerOnboardingModule implements NestModule {
         { path: 'api/v1/customer-onboarding/:id', method: RequestMethod.GET },
         { path: 'api/v1/customer-onboarding', method: RequestMethod.POST },
         { path: 'api/v1/customer-onboarding', method: RequestMethod.GET },
+        {
+          path: 'api/v1/customer-onboarding/:id/process',
+          method: RequestMethod.POST,
+        },
+        {
+          path: 'api/v1/customer-onboarding/:id',
+          method: RequestMethod.PATCH,
+        },
+        // GET billing is covered by GET :id above.
+        {
+          path: 'api/v1/customer-onboarding/billing',
+          method: RequestMethod.PUT,
+        },
+        companyWebhook,
       )
       .forRoutes(CustomerOnboardingController);
     consumer
       .apply(JWTAccessAccountMiddleware)
+      .exclude(companyWebhook)
       .forRoutes(CustomerOnboardingController);
-    consumer.apply(RateLimitMiddleware).forRoutes(CustomerOnboardingController);
+    consumer
+      .apply(RateLimitMiddleware)
+      .exclude(companyWebhook)
+      .forRoutes(CustomerOnboardingController);
   }
 }

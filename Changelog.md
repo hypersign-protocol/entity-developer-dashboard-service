@@ -1,6 +1,13 @@
 # Changelog
 
 ## [Unreleased]
+
+## [3.18.2] - 2026-12-16
+
+### Changed
+
+- Use the default branch of `hid-hd-wallet` as the Git dependency.
+
 ## [3.18.1] - 2026-11-30
 
 ### Security

@@ -1,6 +1,6 @@
 {
   "name": "entity-developer-dashboard-service",
-  "version": "3.18.1",
+  "version": "3.18.2",
   "description": "Backend service for Entity Developer Dashboard",
   "author": "",
   "private": true,
@@ -52,7 +52,7 @@
     "cookie-parser": "1.4.7",
     "express-session": "1.17.3",
     "fs": "0.0.1-security",
-    "hid-hd-wallet": "git+https://github.com/hypersign-protocol/hid-hd-wallet.git#main",
+    "hid-hd-wallet": "git+https://github.com/hypersign-protocol/hid-hd-wallet.git",
     "hs-ssi-sdk": "github:hypersign-protocol/hid-ssi-js-sdk",
     "hypersign-edv-client": "github:hypersign-protocol/hypersign-edv-client",
     "idb-keyval": "6.2.1",

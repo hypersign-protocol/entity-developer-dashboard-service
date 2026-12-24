@@ -30,6 +30,12 @@ import { EdvClientKeysManager } from 'src/edv/services/edv.singleton';
 import { UserRole } from 'src/user/schema/user.schema';
 import { WebPageConfigRepository } from 'src/webpage-config/repositories/webpage-config.repository';
 import { revokeVerifierSessions } from 'src/webpage-config/utils/verifier-session.util';
+import {
+  customSessionId,
+  revokeCustomSessions,
+  trackCustomSession,
+  updateCustomSessions,
+} from '../utils/custom-session.util';
 import { InjectModel } from '@nestjs/mongoose';
 import { CustomerOnboarding } from 'src/customer-onboarding/schemas/customer-onboarding.schema';
 import { KybVerificationEnum } from 'src/customer-onboarding/constants/identifier-types';
@@ -54,6 +60,16 @@ export enum GRANT_TYPES {
   access_service_quest = 'access_service_quest',
   access_service_kyb = 'access_service_kyb',
 }
+
+// Grant types each service can issue; the first is the default.
+const SERVICE_GRANT_TYPES: Partial<Record<SERVICE_TYPES, GRANT_TYPES[]>> = {
+  [SERVICE_TYPES.SSI_API]: [GRANT_TYPES.access_service_ssi],
+  [SERVICE_TYPES.CAVACH_API]: [
+    GRANT_TYPES.access_service_kyc,
+    GRANT_TYPES.access_service_kyb,
+  ],
+  [SERVICE_TYPES.QUEST]: [GRANT_TYPES.access_service_quest],
+};
 
 @Injectable()
 export class AppAuthService {
@@ -784,6 +800,7 @@ export class AppAuthService {
       redisClient.del(
         generateHash(`${appId}_${GRANT_TYPES.access_service_kyb}`),
       ),
+      revokeCustomSessions(appId),
     ]);
     // The linked SSI app is kept: it holds the organisation's DID and keys.
     Logger.debug(`Redis cache cleaned for appId: ${appId}`);
@@ -810,6 +827,7 @@ export class AppAuthService {
     expiresin = 4,
     grantType,
     businessId?: string,
+    permissions?: unknown,
   ): Promise<{ access_token; expiresIn; tokenType }> {
     Logger.log('generateAccessToken() method: starts....', 'AppAuthService');
     if (businessId && !Types.ObjectId.isValid(businessId)) {
@@ -848,6 +866,16 @@ export class AppAuthService {
       );
 
       throw new UnauthorizedException(['Access denied.']);
+    }
+
+    if (permissions !== undefined) {
+      return this.generateCustomAccessToken(
+        appDetail,
+        permissions,
+        expiresin,
+        grantType,
+        businessId,
+      );
     }
 
     const serviceType = appDetail.services[0]?.id; // TODO: remove this later
@@ -944,6 +972,101 @@ export class AppAuthService {
     };
     await this.storeDataInRedis(grant_type, appDetail, accessList, redisKey);
     return this.getAccessToken(jwtPayload, expiresin);
+  }
+
+  // Issues a token holding exactly the requested permissions, not the defaults.
+  private async generateCustomAccessToken(
+    appDetail,
+    requestedPermissions: unknown,
+    expiresin: number,
+    requestedGrantType?: string,
+    businessId?: string,
+  ) {
+    const { grantType, permissions } = this.resolveCustomPermissions(
+      appDetail.services[0]?.id,
+      requestedPermissions,
+      requestedGrantType,
+    );
+    const sessionId = customSessionId(appDetail.appId, grantType, permissions);
+    const ttl = await trackCustomSession(
+      appDetail.appId,
+      sessionId,
+      getSecondsFromUnit(expiresin, TIME_UNIT.HOUR),
+    );
+    await this.storeDataInRedis(
+      grantType,
+      appDetail,
+      permissions,
+      sessionId,
+      undefined,
+      false,
+      ttl,
+    );
+    return this.getAccessToken(
+      {
+        appId: appDetail.appId,
+        appName: appDetail.appName,
+        grantType,
+        subdomain: appDetail.subdomain,
+        sessionId,
+        ...(businessId && { businessId }),
+      },
+      expiresin,
+    );
+  }
+
+  private resolveCustomPermissions(
+    serviceType: SERVICE_TYPES,
+    requested: unknown,
+    requestedGrantType?: string,
+  ): { grantType: GRANT_TYPES; permissions: string[] } {
+    if (
+      !Array.isArray(requested) ||
+      !requested.length ||
+      !requested.every((p) => typeof p === 'string')
+    ) {
+      throw new BadRequestException([
+        'permissions must be a non-empty array of strings',
+      ]);
+    }
+    const permissions: string[] = [...new Set<string>(requested)];
+
+    const supported = SERVICE_GRANT_TYPES[serviceType] || [];
+    const candidates = requestedGrantType
+      ? supported.filter((g) => g === requestedGrantType)
+      : supported;
+    if (!candidates.length) {
+      throw new BadRequestException([
+        `Invalid grant_type for this service, supported grant types are: ${supported.join(
+          ', ',
+        )}`,
+      ]);
+    }
+
+    const notAllowedFor = (grantType: GRANT_TYPES) => {
+      const allowed: string[] = getAccessListForModule(
+        TokenModule.CUSTOMER_REQUESTABLE,
+        serviceType,
+        grantType,
+      );
+      return permissions.filter((p) => !allowed.includes(p));
+    };
+    const rejected = candidates.map(notAllowedFor);
+    const match = rejected.findIndex((r) => !r.length);
+    if (match >= 0) {
+      return { grantType: candidates[match], permissions };
+    }
+
+    const invalid = permissions.filter((p) =>
+      rejected.every((r) => r.includes(p)),
+    );
+    throw new BadRequestException([
+      invalid.length
+        ? `These permissions are not allowed for ${candidates.join(
+            ' or ',
+          )}: ${invalid.join(', ')}`
+        : 'KYC and KYB permissions cannot be combined in one token, request a separate token for each',
+    ]);
   }
 
   public async getAccessToken(
@@ -1356,8 +1479,7 @@ export class AppAuthService {
         ),
       );
     }
-    if (updates.length) {
-      await Promise.all(updates);
-    }
+    updates.push(updateCustomSessions(appId, updatedFields));
+    await Promise.all(updates);
   }
 }

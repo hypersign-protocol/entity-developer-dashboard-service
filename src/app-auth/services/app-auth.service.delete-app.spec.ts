@@ -99,6 +99,19 @@ describe('AppAuthService deleteApp', () => {
     expect(redisClient.del).toHaveBeenCalledWith('verifier:sessions:page-1');
   });
 
+  it('revokes live custom-permission sessions of the app', async () => {
+    await service.deleteApp('kyc-app-1', {
+      userId: 'owner-1',
+      role: UserRole.ADMIN,
+    });
+
+    expect(redisClient.del).toHaveBeenCalledWith(
+      'session-a',
+      'session-b',
+      'app:custom-sessions:kyc-app-1',
+    );
+  });
+
   it('keeps the organisation and only unlinks the deleted KYC app', async () => {
     await service.deleteApp('kyc-app-1', {
       userId: 'owner-1',

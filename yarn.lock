@@ -5970,7 +5970,7 @@ hasown@^2.0.2, hasown@^2.0.4:
   dependencies:
     function-bind "^1.1.2"
 
-"hid-hd-wallet@git+https://github.com/hypersign-protocol/hid-hd-wallet.git#main":
+"hid-hd-wallet@git+https://github.com/hypersign-protocol/hid-hd-wallet.git":
   version "1.0.0"
   resolved "git+https://github.com/hypersign-protocol/hid-hd-wallet.git#5a67b26d9d8fd00c05a21238ab6b55cc01273a10"
   dependencies:

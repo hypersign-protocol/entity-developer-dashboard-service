@@ -2,6 +2,12 @@
 
 ## [Unreleased]
 
+## [3.19.1] - 2026-12-31
+
+### Fixed
+
+- Fixed the Docker build, which failed while compiling `hid-hd-wallet` after a new release of one of its sub-packages.
+
 ## [3.19.0] - 2026-12-31
 
 ### Added

@@ -1,5 +1,39 @@
 import { IsNotEmpty, IsString, IsNumber } from 'class-validator';
 import { ApiProperty } from '@nestjs/swagger';
+import {
+  CAVACH_KYB_ACCESS_MATRIX,
+  CAVACH_KYC_ACCESS_MATRIX,
+  SSI_ACCESS_MATRIX,
+  TokenModule,
+} from 'src/config/access-matrix';
+
+// Built from the allowlists the API enforces, so the docs can't drift from it.
+// Quest is deprecated and left out on purpose.
+const REQUESTABLE_PERMISSIONS: Record<string, string[]> = {
+  SSI: SSI_ACCESS_MATRIX[TokenModule.CUSTOMER_REQUESTABLE],
+  KYC: CAVACH_KYC_ACCESS_MATRIX[TokenModule.CUSTOMER_REQUESTABLE],
+  KYB: CAVACH_KYB_ACCESS_MATRIX[TokenModule.CUSTOMER_REQUESTABLE],
+};
+
+export const PERMISSIONS_DESCRIPTION = [
+  'Exact permissions for the token, replacing the defaults. Omit to get the default permissions.',
+  'Permissions must belong to the service your API secret was created for. KYC and KYB permissions cannot be combined in one token.',
+  ...Object.entries(REQUESTABLE_PERMISSIONS).map(
+    ([service, permissions]) =>
+      `**${service}:** ${permissions.map((p) => `\`${p}\``).join(', ')}`,
+  ),
+].join('\n\n');
+
+export class GenerateTokenDto {
+  @ApiProperty({
+    description: PERMISSIONS_DESCRIPTION,
+    example: ['READ_DID', 'VERIFY_CREDENTIAL'],
+    enum: [...new Set(Object.values(REQUESTABLE_PERMISSIONS).flat())],
+    isArray: true,
+    required: false,
+  })
+  permissions?: string[];
+}
 
 export class GenerateTokenError {
   @ApiProperty({

@@ -2,6 +2,10 @@
 
 ## [Unreleased]
 
+### Added
+
+- `POST /api/v1/app/oauth` accepts an optional `permissions` array in the request body. The token then gets exactly those permissions instead of the defaults. Permissions are checked against a per-service allowlist, and `ALL` and admin permissions are rejected. Requests without `permissions` are unchanged.
+
 ## [3.18.2] - 2026-12-16
 
 ### Changed

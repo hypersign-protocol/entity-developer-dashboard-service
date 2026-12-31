@@ -164,6 +164,44 @@ describe('AppAuthService generateAccessToken with permissions', () => {
     );
   });
 
+  it('gives consent permissions to customers who request them', async () => {
+    const consent = [
+      'READ_CONSENT_NOTICE',
+      'WRITE_CONSENT_NOTICE',
+      'READ_CONSENT_REQUEST',
+      'WRITE_CONSENT_REQUEST',
+      'READ_CONSENT_RECORD',
+    ];
+    setup(SERVICE_TYPES.CAVACH_API);
+    const { token, session } = await request(consent);
+    expect(token.grantType).toBe('access_service_kyc');
+    expect(session.accessList).toEqual(consent);
+
+    // What the consent APIs need from the linked SSI service
+    const ssi = [
+      'WRITE_DID',
+      'WRITE_CREDENTIAL',
+      'VERIFY_CREDENTIAL',
+      'WRITE_PRESENTATION',
+      'VERIFY_PRESENTATION',
+      'CHECK_LIVE_STATUS',
+    ];
+    setup(SERVICE_TYPES.SSI_API);
+    expect((await request(ssi)).session.accessList).toEqual(ssi);
+  });
+
+  it('keeps consent permissions out of tokens that can reach a browser', () => {
+    const consentIn = (module: TokenModule) =>
+      [CAVACH_KYC_ACCESS_MATRIX, CAVACH_KYB_ACCESS_MATRIX].flatMap((matrix) =>
+        (matrix[module] as string[]).filter((p) => /_CONSENT_/.test(p)),
+      );
+    expect(consentIn(TokenModule.VERIFIER)).toEqual([]);
+    expect(consentIn(TokenModule.APP_AUTH)).toEqual([]);
+    expect(consentIn(TokenModule.DASHBOARD)).not.toContain(
+      'WRITE_CONSENT_REQUEST',
+    );
+  });
+
   it('infers KYC or KYB when grant_type is omitted', async () => {
     setup(SERVICE_TYPES.CAVACH_API);
     const grantOf = async (p, g?) => (await request(p, g)).token.grantType;

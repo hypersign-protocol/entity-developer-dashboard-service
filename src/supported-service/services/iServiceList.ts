@@ -79,6 +79,13 @@ export namespace SERVICES {
       ALL = 'ALL',
       READ_USER_CONSENT = 'READ_USER_CONSENT',
       WRITE_USER_CONSENT = 'WRITE_USER_CONSENT',
+      // Consent notices, requests and records (/api/v1/consent). Never grant these to
+      // VERIFIER or APP_AUTH tokens: those can reach an end user's browser.
+      READ_CONSENT_NOTICE = 'READ_CONSENT_NOTICE',
+      WRITE_CONSENT_NOTICE = 'WRITE_CONSENT_NOTICE',
+      READ_CONSENT_REQUEST = 'READ_CONSENT_REQUEST',
+      WRITE_CONSENT_REQUEST = 'WRITE_CONSENT_REQUEST',
+      READ_CONSENT_RECORD = 'READ_CONSENT_RECORD',
       READ_SESSION = 'READ_SESSION',
       WRITE_SESSION = 'WRITE_SESSION',
       // Admin-only: record a manual decision on a session. Kept separate from

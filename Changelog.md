@@ -5,6 +5,7 @@
 ### Added
 
 - `POST /api/v1/app/oauth` accepts an optional `permissions` array in the request body. The token then gets exactly those permissions instead of the defaults. Permissions are checked against a per-service allowlist, and `ALL` and admin permissions are rejected. Requests without `permissions` are unchanged.
+- Added the KYC permissions `READ_CONSENT_NOTICE`, `WRITE_CONSENT_NOTICE`, `READ_CONSENT_REQUEST`, `WRITE_CONSENT_REQUEST` and `READ_CONSENT_RECORD` for the KYC service's consent APIs. Customers can request all five. Dashboard tokens get all except `WRITE_CONSENT_REQUEST`. Default customer tokens and verifier tokens get none.
 
 ## [3.18.2] - 2026-12-16
 
